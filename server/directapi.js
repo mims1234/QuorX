@@ -106,6 +106,14 @@ export const DIRECT = {
     env: ['TOAPIS_API_KEY'], site: 'https://toapis.com', keyUrl: 'https://toapis.com/dashboard/tokens', docs: 'https://docs.toapis.com/docs/en/quickstart',
     keyHint: 'An API key from ToAPIs (toapis.com → Dashboard → API keys). In mainland China, set the address to https://toapis.cn/v1.',
   },
+  // Not a maker: open-weight models with their refusals removed, routed across several hosts, plus pictures and
+  // image-to-video (openuncensored.js). Its public list prices every model per token (OpenRouter's shape), names
+  // each one's owner and what it reads; its balance comes from /credits.
+  'openuncensored-api': {
+    name: 'OpenUncensored', short: 'OpenUncensored', wire: 'chat', base: 'https://api.openuncensored.com/v1', dev: 'openuncensored', maker: 'openuncensored', or: [], listPrices: true, balance: 'ou',
+    env: ['OPENUNCENSORED_API_KEY'], site: 'https://openuncensored.com', keyUrl: 'https://openuncensored.com/credits', docs: 'https://openuncensored.com/docs',
+    keyHint: 'An API key from OpenUncensored (openuncensored.com → Get API key, prepaid credits). It starts with ou-.',
+  },
 };
 export const DIRECT_IDS = Object.keys(DIRECT);
 export const isDirect = (id) => Object.hasOwn(DIRECT, String(id));
@@ -181,7 +189,7 @@ export function directEntry(src, live = {}, md = null, base = '') {
   const opts = Array.isArray(md?.reasoning_options) ? md.reasoning_options : [];
   const effort = opts.find((o) => o?.type === 'effort' && Array.isArray(o.values));
   const canon = String(md?.canonical_model_id || '');
-  const owner = def.owners && typeof live.owned_by === 'string' && /^[\w.-]{1,40}$/.test(live.owned_by) ? live.owned_by.toLowerCase() : '';
+  const owner = (def.owners || def.listPrices) && typeof live.owned_by === 'string' && /^[\w.-]{1,40}$/.test(live.owned_by) ? live.owned_by.toLowerCase() : '';
   const rawMaker = canon.includes('/') ? canon.split('/')[0] : !def.or.length && id.includes('/') ? id.split('/')[0] : owner || def.maker;
   const maker = MAKER_NORM[rawMaker] || rawMaker;
   const wire = wireOf(src, base);
@@ -255,6 +263,15 @@ export async function directModels(src, { key, base, fetchFn = fetch, fetchJSON 
       if (cost) md = { ...(md || {}), cost };
       entry = { ...m, created: createdOf(m, rec) };
     }
+    // A list that prices its own models (OpenUncensored): $ per token as on OpenRouter, and what each one reads.
+    if (DIRECT[src].listPrices) {
+      if (m.modality && m.modality !== 'text') continue;
+      if (m.available === false) continue; // no host can serve it now
+      const perM = (x) => (x === null || x === undefined || x === '' ? null : Number(x) * 1e6);
+      const cost = saneCost({ input: perM(m.pricing?.prompt), output: perM(m.pricing?.completion) });
+      const input = Array.isArray(m.input_modalities) ? m.input_modalities.map(String) : null;
+      if (cost || input) md = { ...(md || {}), ...(cost ? { cost } : {}), ...(input ? { modalities: { ...(md?.modalities || {}), input } } : {}), ...(/thinking/i.test(id) ? { reasoning: true } : {}) };
+    }
     // A many-maker API (ToAPIs) names what each model answers on: only chat ones here (its pictures and videos: toapis.js).
     if (DIRECT[src].owners && Array.isArray(m.supported_endpoint_types) && m.supported_endpoint_types.length && !m.supported_endpoint_types.some((t) => /chat|^openai$/i.test(String(t)))) continue;
     if (md && Array.isArray(md.modalities?.output) && !md.modalities.output.includes('text')) continue;
@@ -266,7 +283,7 @@ export async function directModels(src, { key, base, fetchFn = fetch, fetchJSON 
   return out;
 }
 
-// ---------- the balance (a provider with `credits`) ----------
+// ---------- the balance (a provider with `credits` or `balance`) ----------
 const usd = (x) => (Number.isFinite(Number(x)) && Number(x) >= 0 ? Math.round(Number(x) * 1e6) / 1e6 : 0);
 /**
  * What is left on a key, in the shape the ⚙ Providers plan panel reads (sources.js sourceAccount): Refuseless's
@@ -275,9 +292,18 @@ const usd = (x) => (Number.isFinite(Number(x)) && Number(x) >= 0 ? Math.round(Nu
  */
 export async function directAccount(src, { key, base, fetchFn = fetch } = {}) {
   const def = DIRECT[src];
-  if (!def?.credits) throw Object.assign(new Error(`${def?.name || src} doesn’t report a balance`), { status: 404 });
+  if (!def?.credits && !def?.balance) throw Object.assign(new Error(`${def?.name || src} doesn’t report a balance`), { status: 404 });
   if (!key) throw Object.assign(new Error(`Add your ${def.name} key first.`), { kind: 'auth' });
   const j = await getJSON(`${base || def.base}/credits`, { headers: authHeaders(src, key), fetchFn, ms: 15000 });
+  // OpenUncensored's: { data: { remaining_usd, balance_usd, pending_usage_usd } } (pending: used, not yet settled).
+  if (def.balance === 'ou') {
+    const d = j?.data || {}, pending = usd(d.pending_usage_usd);
+    return {
+      credits: { left: usd(d.remaining_usd), balance: usd(d.balance_usd), reserved: pending, limit: null,
+        detail: [['balance', usd(d.balance_usd)], ...(pending ? [['used, settling', pending]] : [])] },
+      windows: [], checked: Date.now(),
+    };
+  }
   const limit = j?.key_limit === null || j?.key_limit === undefined ? null : usd(j.key_limit);
   return {
     credits: { left: usd(j?.available), balance: usd(j?.balance), reserved: usd(j?.reserved), limit,

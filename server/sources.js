@@ -125,9 +125,13 @@ const APPS = {
   ...Object.fromEntries(DIRECT_IDS.map((id) => [id, {
     list: () => directModels(id, { key: keyFor(id)?.key, base: baseFor(id) }),
     stream: (b, sg, t, th, o) => directStream(id, b, sg, t, th, { ...o, key: keyFor(id)?.key, base: baseFor(id) }),
-    check: async () => { if (!keyFor(id)) throw Object.assign(new Error(`Add your ${DIRECT[id].name} key first.`), { kind: 'auth' }); },
+    check: async () => {
+      if (!keyFor(id)) throw Object.assign(new Error(`Add your ${DIRECT[id].name} key first.`), { kind: 'auth' });
+      // A public model list says nothing of the key: its balance (free to ask) does.
+      if (DIRECT[id].balance) await directAccount(id, { key: keyFor(id)?.key, base: baseFor(id) });
+    },
     server: () => ({ api: true }),
-    ...(DIRECT[id].credits ? { account: () => directAccount(id, { key: keyFor(id)?.key, base: baseFor(id) }) } : {}),
+    ...(DIRECT[id].credits || DIRECT[id].balance ? { account: () => directAccount(id, { key: keyFor(id)?.key, base: baseFor(id) }) } : {}),
   }])),
 };
 export const SOURCE_IDS = Object.keys(SOURCES);
