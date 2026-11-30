@@ -81,6 +81,8 @@ export function videoBody({ model, prompt, secs, res, spec, aspect, firstFrame, 
     if (!canStartFromImage(spec)) return { error: `${model} can't start from a picture (its catalogue lists no first-frame input)` };
     body.frame_images = [{ type: 'image_url', image_url: { url: firstFrame }, frame_type: 'first_frame' }];
   }
+  // A model that only animates a picture (OpenUncensored's) can't start from words alone.
+  if (spec?.needsFrame && !firstFrame) return { error: `${model} needs a start picture: it animates a picture into a clip (give start_image)` };
   if (lastFrame) {
     if (!(spec?.frames || []).includes('last_frame')) return { error: `${model} can't end on a picture (its catalogue lists no last-frame input)` };
     (body.frame_images ||= []).push({ type: 'image_url', image_url: { url: lastFrame }, frame_type: 'last_frame' });

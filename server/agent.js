@@ -14,6 +14,7 @@ import crypto from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { chat, chatStream, routeLimits, generationCost, chatModels, speechModels, synthesize, speechEndpoints, HOME } from './openrouter.js';
 import { imageModels, generateImage, composeMusic, musicModels, videoModels, generateVideo } from './mediacat.js';
+import { tablePrice } from './openuncensored.js';
 import { ensemble, GATE } from './decisions.js';
 import { runtime, knownProviders, currentKey } from './openrouter.js';
 import { sourceOf, sourceStream, sourceModels, sourceOffWhy, blockedLocal, movedModel, routeModel, sourceSkip, sourceLimit, forgetSourceHealth, noteSourceResult, failureKind, kindWords, sameOnOpenRouter, stripPass, chatAny, sessionFor } from './sources.js';
@@ -394,6 +395,11 @@ function videoPrice(spec, res, secs) {
     let c = f(k[key]) * secs;
     if (k.minimum_cents_per_generation) c = Math.max(c, Number(k.minimum_cents_per_generation) / 100);
     return { est: c, basis: 'catalogue price' };
+  }
+  // Its own price for each length and size (OpenUncensored's).
+  if (spec?.priceTable?.length) {
+    const usd = tablePrice(spec.priceTable, res, secs);
+    if (usd != null) return { est: usd, basis: 'catalogue price' };
   }
   // A flat price per clip, whatever its length (some of ToAPIs' models).
   if (k.per_clip != null) return { est: Number(k.per_clip), basis: 'catalogue price' };
