@@ -84,7 +84,8 @@ export function videoExtras(spec, opts = {}) {
 /** What a model takes per call, in one short line for the agent (tool descriptions and quorx_settings explain). */
 export function optionsLine(cat, spec) {
   if (!spec) return '';
-  if (cat === 'speech') return spec.voices?.length ? `${spec.id}: voices ${spec.voices.join(', ')}` : `${spec.id}: no voice list (any name it knows)`;
+  // A big voice library (ElevenLabs': the user's own voices come first) is cut short, so the tool stays readable.
+  if (cat === 'speech') return spec.voices?.length ? `${spec.id}: voices ${spec.voices.slice(0, 40).join(', ')}${spec.voices.length > 40 ? ` and ${spec.voices.length - 40} more` : ''}` : `${spec.id}: no voice list (any name it knows)`;
   if (cat === 'image') {
     const P = spec.params || {};
     const parts = [P.resolution?.values && `size ${P.resolution.values.join('/')}`, P.output_format?.values && `format ${P.output_format.values.join('/')}`,

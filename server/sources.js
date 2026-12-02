@@ -31,6 +31,7 @@ import { ollamaModels, ollamaStream, ensureOllama, ollamaServer, OLLAMA_ID } fro
 import { LOCAL_HTTP, LOCAL_HTTP_IDS, localHttpModels, localHttpStream, ensureLocalHttp, localHttpServer, findLocalApp } from './localhttp.js';
 import { ccModels, ccStream, ccCheck, ccAccount, ccDecisionModels, ccDecisions, CC_ID } from './commandcode.js';
 import { CODING_PLANS, CODING_PLAN_IDS, planModels, planStream, planCheck } from './codingplans.js';
+import { EL_ID, elAccount, elVoices } from './elevenlabs.js';
 import { DIRECT, DIRECT_IDS, isDirect, cleanBase, directModels, directStream, directAccount, directDeciders, directDecisions, deciderReal } from './directapi.js';
 
 const DATA = path.join(HOME, 'data');
@@ -91,6 +92,12 @@ export const SOURCES = {
     const d = DIRECT[id];
     return [id, { id, name: d.name, short: d.short, app: null, billing: 'paid', local: false, needsKey: true, direct: true, routable: d.or.length > 0, env: d.env[0], envs: d.env, site: d.site, keyUrl: d.keyUrl, docs: d.docs, keyHint: d.keyHint, base: d.base }];
   })),
+  // ElevenLabs on the user's plan (elevenlabs.js): media only (voices, music, sound effects), no chat models.
+  [EL_ID]: {
+    id: EL_ID, name: 'ElevenLabs', short: 'ElevenLabs', app: null, billing: 'plan', local: false, needsKey: true, media: true, env: 'ELEVENLABS_API_KEY',
+    site: 'https://elevenlabs.io', keyUrl: 'https://elevenlabs.io/app/developers/api-keys', docs: 'https://elevenlabs.io/docs/api-reference/introduction',
+    keyHint: 'An API key from ElevenLabs (elevenlabs.io → Developers → API keys). Calls are paid from your plan’s monthly credits.',
+  },
 };
 // How QuorX reaches each app: its model list, one call, a check that costs nothing, and what its process is doing.
 const APPS = {
@@ -133,6 +140,9 @@ const APPS = {
     server: () => ({ api: true }),
     ...(DIRECT[id].credits || DIRECT[id].balance ? { account: () => directAccount(id, { key: keyFor(id)?.key, base: baseFor(id) }) } : {}),
   }])),
+  // No chat models: its voices, music and sound effects join the media lists (mediacat.js). The plan (free to ask) is the check.
+  [EL_ID]: { list: async () => [], check: () => elAccount({ key: keyFor(EL_ID)?.key }), stream: async () => { throw new Error('ElevenLabs has no chat models.'); }, server: () => ({ api: true }),
+    account: () => elAccount({ key: keyFor(EL_ID)?.key }) },
 };
 export const SOURCE_IDS = Object.keys(SOURCES);
 
@@ -336,7 +346,8 @@ function refreshLists(ids, listers) {
     const now = Date.now(), at = { ...(catalogue?.at || {}) }, errs = { ...(catalogue?.errors || {}) }, old = catalogue?.list || [];
     for (const id of ids) {
       at[id] = now;
-      if (!sourceOn(id)) { delete errs[id]; got[id] = []; continue; }
+      // Off, or media only (ElevenLabs: no chat models to list, so none is not a failure).
+      if (!sourceOn(id) || SOURCES[id].media) { delete errs[id]; got[id] = []; continue; }
       if (got[id]?.length) { delete errs[id]; fromDisk.delete(id); if (ON_PC.has(id)) saveList(id, got[id]); continue; }
       // A list that failed, or came back empty, keeps its last good copy.
       errs[id] = errors[id] || `${SOURCES[id].name} listed no models QuorX can use`;
@@ -696,7 +707,7 @@ export async function sourceStatus({ versions = true } = {}) {
     return {
       id, name: def.name, short: def.short, app: def.app, billing: def.billing, site: def.site, keyUrl: def.keyUrl, docs: def.docs, keyHint: def.keyHint,
       on: !!s[id]?.on && ready(id), local: !def.needsKey, installed: ready(id), server: APPS[id].server(), install: def.install, appName: def.appName,
-      ...(APPS[id].account ? { account: true } : {}),
+      ...(APPS[id].account ? { account: true } : {}), ...(def.media ? { media: true } : {}),
       ...(def.needsKey ? { needsKey: true, env: k?.env || def.env, key: k ? { masked: mask(k.key), from: k.from, added: s[id]?.added || 0 } : null } : {}),
       ...(def.direct ? { direct: true, base: baseFor(id), defaultBase: def.base, route: routeOf(id), routable: def.routable, envs: def.envs }
         : def.base ? { hasBase: true, base: baseFor(id), defaultBase: def.base, envs: def.envs } : {}),
@@ -711,7 +722,13 @@ export async function testSource(id) {
   known(id);
   const t = Date.now();
   try {
-    await APPS[id].check();
+    const plan = await APPS[id].check();
+    // A media-only provider (ElevenLabs): the plan answered, and how many voices the key reaches.
+    if (SOURCES[id].media) {
+      const voices = await elVoices({ key: keyFor(id)?.key }).catch(() => null);
+      noteSourceResult(id, null, null);
+      return { ok: true, how: 'api', ms: Date.now() - t, cost: 0, models: 0, providers: [], media: true, plan: plan?.plan || null, voices: voices ? voices.length : null };
+    }
     const list = (await LISTERS[id]()).filter((m) => !blockedLocal(m.id));
     // The user asked: an app on this PC keeps this list, and the pickers show it from now on.
     if (ON_PC.has(id) && list.length) { saveList(id, list); fromDisk.delete(id); dropCatalogue(id); }
