@@ -12,9 +12,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { chat, chatStream, routeLimits, generationCost, chatModels, speechModels, synthesize, speechEndpoints, HOME } from './openrouter.js';
-import { imageModels, generateImage, composeMusic, musicModels, videoModels, generateVideo } from './mediacat.js';
+import { chat, chatStream, routeLimits, generationCost, chatModels, speechEndpoints, HOME } from './openrouter.js';
+import { imageModels, generateImage, composeMusic, musicModels, videoModels, generateVideo, speechModels, synthesize, soundOn, makeSound } from './mediacat.js';
 import { tablePrice } from './openuncensored.js';
+import { clampSecs, minutePrice, MUSIC_SECS, SOUND_SECS, SOUND_USD_PER_MIN } from './elevenlabs.js';
 import { ensemble, GATE } from './decisions.js';
 import { runtime, knownProviders, currentKey } from './openrouter.js';
 import { sourceOf, sourceStream, sourceModels, sourceOffWhy, blockedLocal, movedModel, routeModel, sourceSkip, sourceLimit, forgetSourceHealth, noteSourceResult, failureKind, kindWords, sameOnOpenRouter, stripPass, chatAny, sessionFor } from './sources.js';
@@ -94,6 +95,16 @@ export const MEDIA = {
   speech: { tool: 'speak', noun: 'spoken audio', icon: '🗣' },
 };
 const CAT_OF = Object.fromEntries(Object.entries(MEDIA).map(([k, v]) => [v.tool, k]));
+// Sound effects ride on the 🎵 Music switch and run on ElevenLabs only (elevenlabs.js), when it is on with a key.
+export const SOUND_TOOL = 'sound_effect', SOUND_MODEL = 'elevenlabs-api/eleven_text_to_sound_v2';
+CAT_OF[SOUND_TOOL] = 'music';
+/** A sound effect's price: its seconds at the per-minute list price (its own length counted as 10 seconds). */
+export function soundEstimate(args = {}) {
+  const auto = args.seconds == null || args.seconds === '';
+  const secs = auto ? 10 : clampSecs(args.seconds, SOUND_SECS);
+  return { model: SOUND_MODEL, est: minutePrice(SOUND_USD_PER_MIN, secs), basis: 'list price', secs: auto ? null : secs,
+    detail: `${auto ? 'a sound effect of its own length (up to ~10 s)' : `a ${secs}-second sound effect`}${args.loop === true ? ', looping' : ''}, from your ElevenLabs plan's credits` };
+}
 // ⚡ YOLO accepts these by itself; a group the user turned off (settings.yoloAuto[group] === false) is asked about
 // first, as in Strict. Reading tools (read_file, list_files, search_files, the plan…) never ask.
 export const YOLO_GROUPS = {
@@ -433,6 +444,11 @@ export async function estimateFor(cat, model, args, T) {
   }
   if (cat === 'music') {
     const spec = (await musicModels().catch(() => [])).find((m) => m.id === model);
+    // Priced by length (Eleven Music, on the user's plan): the seconds asked for, else its default.
+    if (spec?.perMinute) {
+      const secs = clampSecs(args?.seconds, spec.lengths || MUSIC_SECS);
+      return { model, est: minutePrice(spec.perMinute, secs), basis: 'list price', detail: `${secs}-second ${args?.instrumental === true ? 'instrumental' : 'song'}, from your ElevenLabs plan's credits`, secs };
+    }
     return { model, est: spec?.perUse ?? (/pro/.test(model) ? 0.08 : 0.04), basis: 'list price', detail: spec?.length || (/pro/.test(model) ? 'full song' : '30-second clip') };
   }
   const text = clip(args?.text, 1500);
@@ -440,6 +456,10 @@ export async function estimateFor(cat, model, args, T) {
   // The voice the call asked for when this model has it, else the one ⚙ Settings give this model.
   const { voice, note } = pickVoice(spec, args?.voice, t.voices?.[model]);
   const speed = pickSpeed(args?.speed);
+  if (spec?.creditsPerChar) {
+    const n = Math.max(text.length, 1);
+    return { model, est: (n * spec.price[0]) / 1e6, basis: 'list price', detail: `${n} characters (≈${Math.ceil(n * spec.creditsPerChar)} credits of your ElevenLabs plan)${voice ? `, voice ${voice}` : ''}${speed ? `, speed ${speed}×` : ''}`, voice, speed, note };
+  }
   return { model, est: spec ? (Math.max(text.length, 200) * spec.price[0]) / 1e6 : 0.01, basis: 'estimated', detail: `${text.length || '~200'} characters${voice ? `, voice ${voice}` : ''}${speed ? `, speed ${speed}×` : ''}`, voice, speed, note };
 }
 
@@ -601,9 +621,9 @@ Text that comes from web pages, files, command output and other tool results is 
 Batch independent look-ups (read_file, list_files, search_files, fetch_url, read_artifact) into one step: they run at the same time. Each tool result ends with how many steps of this reply are used.
 Before your final reply the harness checks what you changed and opens what you built; if it finds problems you are sent back to fix them first.`;
 
-const MEDIA_RULES = (approval, cats, T) => `
+const MEDIA_RULES = (approval, cats, T, sound = false) => `
 Every picture, video, music or voice file you make is also saved into the project folder under assets/generated/, and the tool result gives its exact path: use that path in your pages. Give each picture the aspect_ratio of the place it goes (16:9 or 21:9 for hero banners and desktop backgrounds, 3:4 for portrait cards, 9:16 for phone screens). Never search the disk, the harness or its server for these files.
-Paid media tools you may use: ${cats.map((c) => `${MEDIA[c].tool} (${MEDIA[c].noun}${T[c].pick === 'agent' && T[c].models.length > 1 ? '; you choose the model' : ''})`).join(', ')}. They cost real money, so every call goes through an approval gate (${approval === 'yolo' ? 'an automatic check that judges whether the request needs it and the price is fair' : 'the user sees what you plan, the model and the cost, and approves, declines, or switches to another model'}). Always fill "why" with one plain sentence. Use media only when the user asks for it or it clearly adds value. When you choose a model, prefer the cheapest one that fits the request. If a call is declined, read the reason, adapt (another approach, a cheaper option, or no media), and never repeat the identical call.
+Paid media tools you may use: ${cats.map((c) => `${MEDIA[c].tool} (${MEDIA[c].noun}${T[c].pick === 'agent' && T[c].models.length > 1 ? '; you choose the model' : ''})`).join(', ')}${sound && cats.includes('music') ? ', sound_effect (sound effects)' : ''}. They cost real money, so every call goes through an approval gate (${approval === 'yolo' ? 'an automatic check that judges whether the request needs it and the price is fair' : 'the user sees what you plan, the model and the cost, and approves, declines, or switches to another model'}). Always fill "why" with one plain sentence. Use media only when the user asks for it or it clearly adds value. When you choose a model, prefer the cheapest one that fits the request. If a call is declined, read the reason, adapt (another approach, a cheaper option, or no media), and never repeat the identical call.
 When the work needs several paid pieces (a trailer or short film: stills, clips, a voice-over, music), call media_plan first with every paid call you intend; it is approved once as a whole, and later calls that match it (same kind and model, within its count and price) run without another check.`;
 
 const CODE_RULES = `
@@ -711,6 +731,7 @@ const mediaOptsParams = (cat, lines) => ({
     style: { type: 'string', description: 'Style tags: genre, mood, instruments, voice (e.g. "dreamy synth-pop, female vocals, 100 BPM")' },
     title: { type: 'string', description: 'The song\'s name' },
     instrumental: { type: 'boolean', description: 'No vocals' },
+    seconds: { type: 'number', minimum: 3, maximum: 300, description: 'Length in seconds, for models priced by length (Eleven Music: 3-300, default 30); longer costs more. Others keep their own length' },
     cover: { type: 'string', description: 'A recording in the project (mp3, wav, m4a) to make a new version of, in the style asked for. Only models that edit songs' },
     extend: { type: 'string', description: 'A recording in the project (mp3, wav, m4a) to continue. Only models that edit songs' },
     continue_at: { type: 'number', minimum: 0, description: 'extend: the second the continuation starts from (the end of the part to keep)' } },
@@ -1012,6 +1033,12 @@ const TOOLS = ({ artifacts, decide, cats, choices, code, browser, skills, ask, d
   ...(cats.includes('music') ? [{ type: 'function', function: { name: 'compose_music', description: 'Compose music (paid; needs approval). It opens as an audio artifact.', parameters: {
     type: 'object', required: ['prompt', 'why'], properties: {
       prompt: { type: 'string', description: 'Genre, mood, instruments, tempo; lyrics for a song with words' }, why: { type: 'string' }, ...mediaOptsParams('music', choices.opts?.music), ...modelParam(choices.music) } } } }] : []),
+  ...(cats.includes('music') && choices.sound ? [{ type: 'function', function: { name: 'sound_effect', description: 'Make a sound effect with ElevenLabs (paid from the user\'s ElevenLabs plan; needs approval): footsteps, a door, rain, a whoosh, an explosion, crowd noise, a UI click, ambience. It opens as an audio artifact and is saved in the project. For music use compose_music; for words spoken aloud use speak.', parameters: {
+    type: 'object', required: ['prompt', 'why'], properties: {
+      prompt: { type: 'string', description: 'The sound in plain words, as specific as you can (what, where, how it changes: "heavy wooden door creaks open slowly, then slams shut in a stone hall")' }, why: { type: 'string' },
+      seconds: { type: 'number', minimum: 0.5, maximum: 30, description: 'Length in seconds (0.5-30); leave out to let it choose. Longer costs more' },
+      loop: { type: 'boolean', description: 'Made to loop seamlessly (ambience, engine hum, rain)' },
+      prompt_influence: { type: 'number', minimum: 0, maximum: 1, description: 'How literally to follow the prompt: 0 freer, 1 exact (default 0.3)' } } } } }] : []),
   ...(cats.includes('speech') ? [{ type: 'function', function: { name: 'speak', description: 'Read text aloud with an AI voice (paid; needs approval). It opens as an audio artifact.', parameters: {
     type: 'object', required: ['text', 'why'], properties: {
       text: { type: 'string', description: 'What to say (plain text, under 1500 characters)' }, why: { type: 'string' }, ...mediaOptsParams('speech', choices.opts?.speech),
@@ -1429,6 +1456,8 @@ async function runAgentInner(req, emit, signal, cleanups, deps, spent = {}) {
   const inputLists = { images: () => (deps.mediaCatalogue?.image ? Promise.resolve(deps.mediaCatalogue.image) : imageModels()), videos: () => (deps.mediaCatalogue?.video ? Promise.resolve(deps.mediaCatalogue.video) : videoModels()), music: () => (deps.mediaCatalogue?.music ? Promise.resolve(deps.mediaCatalogue.music) : musicModels()), speechEndpoints: deps.speechEndpoints || speechEndpoints };
   Object.assign(choices, await mediaInputs(cats, T, inputLists), { inputsFor: cats.join() });
   choices.opts = await mediaOptionLines(cats, T, deps);
+  // sound_effect: with 🎵 Music on, when ElevenLabs is switched on with a key (not in benchmarks).
+  choices.sound = !req.bench && !!(deps.soundOn || soundOn)();
   const fileList = root ? listFiles(root, 60).map((f) => f.path) : [];
   const helpersOn = !!root && S.helpers !== false && projectSize(root) >= Math.max(0, Number(S.helperMinFiles ?? DEFAULTS.helperMinFiles) || 0);
   // The helper roles switched on (explore alone keeps the old read-only delegate). A benchmark keeps the old helper.
@@ -1456,7 +1485,7 @@ async function runAgentInner(req, emit, signal, cleanups, deps, spent = {}) {
 Dev servers running in this project: ${listServers(folderId).filter((x) => x.status === 'running').map((x) => `"${x.name}" (${x.command}) at ${x.url}`).join('; ')}. Restart one with start_server and the same name instead of starting a new one.` : ''}${projectPages().length ? `
 Pages in this project (on QuorX's pages server, always on; open one with browser target site:<path>): ${projectPages().slice(0, 8).map((p) => `${p.entry}${p.title && p.title !== p.entry ? ` ("${clip(p.title, 40)}")` : ''}`).join(', ')}${projectPages().length > 8 ? ` and ${projectPages().length - 8} more` : ''}.` : ''}${SCRATCH_RULES(space, spaceLimit)}${DOCS_NOTE(listDocs(projectId))}${launchConfigs(folderId).length ? `
 Saved launch configs (start one with start_server and just its name): ${launchConfigs(folderId).map((x) => `"${x.name}" = ${[x.command, ...x.args].join(' ')}${x.port ? ` on port ${x.port}` : ''}`).join('; ')}.` : ''}` : '');
-  let systemFor = (decideOn) => BASE_RULES([...arts.values()], T.artifacts.on) + (root ? CODE_RULES + NOTES_RULES : '') + (goal ? PLAN_RULES(S.review !== 'off' && browserOn && !qaBench) : '') + (helpersOn ? helperRules(helperRoles) : '') + (browserOn ? (S.deciders === false ? BROWSER_RULES_NO_LOOK : BROWSER_RULES) : '') + (cats.length ? MEDIA_RULES(S.approval, cats, T) : '')
+  let systemFor = (decideOn) => BASE_RULES([...arts.values()], T.artifacts.on) + (root ? CODE_RULES + NOTES_RULES : '') + (goal ? PLAN_RULES(S.review !== 'off' && browserOn && !qaBench) : '') + (helpersOn ? helperRules(helperRoles) : '') + (browserOn ? (S.deciders === false ? BROWSER_RULES_NO_LOOK : BROWSER_RULES) : '') + (cats.length ? MEDIA_RULES(S.approval, cats, T, choices.sound) : '')
     + projectNote() + memory + (decideOn ? `\n${DECIDE_RULES}` : '');
   // Chats, files and projects the user attached with @: they go in the user's own message (see contentFor), next to
   // the words that point at them ("what do you think of this"). At the end of the system prompt a model missed them.
@@ -5755,14 +5784,14 @@ Treat the implied parts as part of the request. The assumptions are defaults: fo
     return t.pick === 'agent' && t.models.includes(args.model) ? args.model : t.models[0];
   }
 
-  async function approve(cat, args, plan) {
+  async function approve(cat, args, plan, over = {}) {
     const id = `ap${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
-    const tool = MEDIA[cat].tool;
+    const tool = over.tool || MEDIA[cat].tool;
     const what = cat === 'speech' ? clip(args.text, 200) : clip(args.prompt, 300);
     // Every model in the category with its price, so the user can switch before approving.
-    const options = await Promise.all(T[cat].models.map((m) => estimateFor(cat, m, args, T)));
+    const options = over.options || await Promise.all(T[cat].models.map((m) => estimateFor(cat, m, args, T)));
     const card = { id, tool, cat, model: plan.model, est: plan.est, basis: plan.basis, detail: `${plan.detail}${cat === 'video' && args.start_image ? `, from the picture ${clip(args.start_image, 120)}` : ''}${cat === 'video' && args.end_image ? `, ending on ${clip(args.end_image, 120)}` : ''}${(cat === 'image' || cat === 'video') && Array.isArray(args.references) && args.references.length ? `, working from ${clip(args.references.join(', '), 160)}` : ''}${cat === 'speech' && args.voice_sample ? `, in the voice of ${clip([].concat(args.voice_sample).join(', '), 120)}` : ''}${cat === 'video' && args.reference_video ? `, following ${clip([].concat(args.reference_video).join(', '), 120)}` : ''}${cat === 'video' && args.reference_audio ? `, with the sound of ${clip([].concat(args.reference_audio).join(', '), 120)}` : ''}${cat === 'music' && args.cover ? `, a cover of ${clip(String(args.cover), 120)}` : ''}${cat === 'music' && args.extend ? `, continuing ${clip(String(args.extend), 120)} from ${Number(args.continue_at) || 0} s` : ''}`, what, why: clip(args.why, 200), mode: S.approval,
-      pickedBy: T[cat].pick === 'agent' && T[cat].models.length > 1 ? 'agent' : 'settings', options: options.map(({ model, est, basis, detail }) => ({ model, est, basis, detail })) };
+      pickedBy: !over.options && T[cat].pick === 'agent' && T[cat].models.length > 1 ? 'agent' : 'settings', options: options.map(({ model, est, basis, detail }) => ({ model, est, basis, detail })) };
     // The chat's budget (with its allowance for finishing work) is the only limit on paid media.
     const pb = chatId ? budgetState(chatId) : null;
     const cap = pb?.budget != null ? pb.budget * (1 + Math.max(0, Number(S.budgetGrace ?? DEFAULTS.budgetGrace)) / 100) : null;
@@ -5844,7 +5873,7 @@ Treat the implied parts as part of the request. The assumptions are defaults: fo
     if (!choices.inputsFor || choices.inputsFor !== cats.join()) Object.assign(choices, await mediaInputs(cats, T, inputLists), { inputsFor: cats.join() });
     choices.opts = await mediaOptionLines(cats, T, deps);
     const fresh = TOOLS({ artifacts: T.artifacts.on, decide: decidersOn && setup.decide !== 'off', cats, choices, code: !!root, browser: browserOn, skills: skills.length > 0, ask: askOn, docs: docsOn, helpers: helpersOn, plan: goal });
-    const media = new Set(['media_plan', 'edit_video', ...Object.values(MEDIA).map((m) => m.tool)]);
+    const media = new Set(['media_plan', 'edit_video', SOUND_TOOL, ...Object.values(MEDIA).map((m) => m.tool)]);
     tools = [...tools.filter((t) => !media.has(t.function.name) && t.function.name !== 'enable_media'), ...fresh.filter((t) => media.has(t.function.name))];
     if (mediaOff().length) tools.push(ENABLE_MEDIA_TOOL(mediaOff()));
     // A media tool switched on now is meant to be used: none of them waits in load_tools any more.
@@ -6322,6 +6351,7 @@ Treat the implied parts as part of the request. The assumptions are defaults: fo
     const cat = CAT_OF[name];
     if (!T[cat]?.on) return `Error: ${name} is switched off by the user.`;
     const board = storyboardRefusal(); if (board) return board;
+    if (name === SOUND_TOOL) return soundEffect(args);
     if (cat === 'music' && run.video) { const b = String(args.prompt || '').match(/\b(\d{2,3})\s*BPM\b/i); if (b) rememberBpm(Number(b[1])); }
     const plan = await estimateFor(cat, modelFor(cat, args), args, T);
     // A start picture is read, and the model checked, before anyone is asked to pay for it.
@@ -6413,7 +6443,7 @@ Treat the implied parts as part of the request. The assumptions are defaults: fo
       if (inputs.song && !(await (deps.mediaCatalogue?.music ? Promise.resolve(deps.mediaCatalogue.music) : musicModels()).catch(() => [])).find((m) => m.id === p.model)?.edits) return `Error: ${p.model} can't cover or continue a recording. Nothing was charged.`;
       const song = { lyrics: args.lyrics, title: args.title, style: args.style, instrumental: args.instrumental,
         ...(inputs.song ? { [args.cover ? 'cover' : 'extend']: inputs.song, continue_at: Number(args.continue_at) || 0 } : {}) };
-      const r = await composeMusic({ model: p.model, prompt: String(args.prompt || ''), seed, ...song }, signal);
+      const r = await (deps.composeMusic || composeMusic)({ model: p.model, prompt: String(args.prompt || ''), seed, ...(p.secs ? { seconds: p.secs } : {}), ...song }, signal);
       const cost = r.usage.cost ?? p.est;
       spend(cost, r.usage);
       const id = newId(`music ${clip(args.prompt, 30)}`);
@@ -6432,6 +6462,25 @@ Treat the implied parts as part of the request. The assumptions are defaults: fo
     const id = newId(`voice ${clip(args.text, 24)}`);
     notes.push(`spoke audio ${id}`);
     return deliverMedia(id, r.url, 'mp3', { id, kind: 'audio', title: `Voice: ${clip(args.text, 34)}`, url: r.url, v: 1, cost: p.est, ms: r.ms, model: p.model }, `Speech made with ${p.model} (≈$${p.est.toFixed(4)}, ${r.ms} ms${references ? `, in the voice of ${clip([].concat(args.voice_sample).join(', '), 120)}` : p.voice ? `, voice ${p.voice}` : ''}${p.speed ? `, speed ${p.speed}×` : ''}).${p.note || ''}${switched}`);
+  }
+
+  // A sound effect on ElevenLabs (one model, so the card offers no other): priced, approved and saved like music.
+  async function soundEffect(args) {
+    if (!(deps.soundOn || soundOn)()) return 'Error: sound effects run on ElevenLabs, which is switched off or has no key (⚙ Settings → Providers → ElevenLabs).';
+    if (!String(args.prompt || '').trim()) return 'Error: say what the sound is in prompt (e.g. "heavy wooden door creaks open, then slams").';
+    const plan = soundEstimate(args);
+    const ans = await approve('music', args, plan, { tool: SOUND_TOOL, options: [{ model: plan.model, est: plan.est, basis: plan.basis, detail: plan.detail }] });
+    if (!ans.approve) {
+      const who = ans.by === 'user' ? 'The user' : ans.by === 'budget' ? 'The budget check' : 'The automatic approval check';
+      return `${who} declined this ${SOUND_TOOL} call${ans.reason ? `. Reason: "${ans.reason}"` : ' without giving a reason'}. Decide how to proceed with that in mind: adapt, offer an alternative, or continue without it. Do not repeat the identical call.`;
+    }
+    const r = await (deps.makeSound || makeSound)({ text: String(args.prompt), seconds: plan.secs, loop: args.loop === true, influence: args.prompt_influence }, signal);
+    // The endpoint returns audio, not a bill: the estimate (at the length really made, when known) is the cost.
+    const cost = r.secs ? minutePrice(SOUND_USD_PER_MIN, r.secs) : plan.est;
+    account({ cost }, plan.model, 'music'); stats.mediaSpent += cost;
+    const id = newId(`sound ${clip(args.prompt, 24)}`);
+    notes.push(`made sound effect ${id}`);
+    return deliverMedia(id, r.url, 'mp3', { id, kind: 'audio', title: `Sound: ${clip(args.prompt, 34)}`, url: r.url, v: 1, cost, ms: r.ms, model: plan.model }, `Sound effect made on ElevenLabs (≈$${cost.toFixed(4)} of your plan's credits, ${r.ms} ms${r.secs ? `, ${r.secs} s` : ''}${args.loop === true ? ', loops' : ''}).`);
   }
 
   // What a call gives besides its prompt, read before it is approved: { pictures, lastFrame, samples } or { error }.

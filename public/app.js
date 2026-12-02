@@ -2656,7 +2656,9 @@ function priceText(m, extra = {}) {
   if (m.kind === 'decision' && m.chatDecider) return `${m.name} on ${SOURCE_NAME[m.source] || m.source}, asked in plain words: $${m.price[0].toFixed(3)} in / $${m.price[1].toFixed(2)} out per M tokens`;
   if (m.kind === 'decision') return `$${m.price[0].toFixed(3)}/M in · output free`;
   if (m.kind === 'image') return m.perImage ? `$${m.perImage} per picture` : m.price[1] ? `≈ $${(m.price[1] * 15000 / 1e6).toFixed(3)} per 1K picture` : 'price unknown';
+  if (m.kind === 'speech' && m.creditsPerChar) return `On your ElevenLabs plan: ${m.creditsPerChar} credit${m.creditsPerChar === 1 ? '' : 's'} a character, paid from its monthly credits · counted at the API list price, $${m.price[0].toFixed(2)} per M characters, toward chat budgets`;
   if (m.kind === 'speech') return `$${m.price[0].toFixed(2)} per M characters · ≈ $${(m.price[0] * 500 / 1e6).toFixed(4)} per 500 chars`;
+  if (m.kind === 'music' && m.perMinute) return `On your ElevenLabs plan, paid from its monthly credits · counted at the API list price, $${m.perMinute} a minute (${m.length}), toward chat budgets`;
   if (m.kind === 'music') return `$${m.perUse} per ${m.length}`;
   if (m.kind === 'video') return `${videoRate(m, extra.res)}${m.durations?.length ? ` · ${Math.min(...m.durations)}–${Math.max(...m.durations)}s` : ''}`;
   return `$${m.price[0].toFixed(3)} in / $${m.price[1].toFixed(2)} out per M tokens`;
@@ -2704,16 +2706,18 @@ const providerOf = (id) => String(id).replace(/^~/, '').split('/')[0] || 'other'
 const LOCAL_HTTP_NAME = { 'lmstudio-local': 'LM Studio on this PC', 'foundry-local': 'Foundry Local on this PC', 'llamacpp-local': 'llama.cpp on this PC' };
 const PLAN_API_NAME = { 'zai-coding': 'Z.AI Coding Plan', 'kimi-coding': 'Kimi For Coding', 'alibaba-coding': 'Alibaba Coding Plan', 'minimax-coding': 'MiniMax Coding Plan' };
 const DIRECT_NAME = { 'openai-api': 'OpenAI', 'anthropic-api': 'Anthropic', 'gemini-api': 'Google Gemini', 'moonshot-api': 'Moonshot (Kimi)', 'meta-api': 'Meta (Llama API)', 'xai-api': 'xAI (Grok)', 'deepseek-api': 'DeepSeek', 'mistral-api': 'Mistral AI', 'zai-api': 'Z.AI (GLM)', 'qwen-api': 'Alibaba Qwen', 'minimax-api': 'MiniMax', 'groq-api': 'Groq', 'cerebras-api': 'Cerebras', 'refuseless-api': 'Refuseless', 'toapis-api': 'ToAPIs', 'openuncensored-api': 'OpenUncensored' };
+// Media-only providers (no chat models): ElevenLabs on the user's plan (server/elevenlabs.js).
+const MEDIA_SRC_NAME = { 'elevenlabs-api': 'ElevenLabs' };
 const ACP_LOCAL_NAME = { 'codex-local': 'Codex on this PC', 'copilot-local': 'GitHub Copilot on this PC', 'cursor-local': 'Cursor on this PC', 'droid-local': 'Factory Droid on this PC', 'kimi-local': 'Kimi Code on this PC', 'qwen-local': 'Qwen Code on this PC' };
-const SOURCE_NAME = { 'opencode-go': 'OpenCode Go', commandcode: 'Command Code', ...PLAN_API_NAME, ...DIRECT_NAME, 'opencode-local': 'OpenCode on this PC', 'ollama-local': 'Ollama on this PC', ...LOCAL_HTTP_NAME, 'claude-local': 'Claude Code on this PC', 'grok-local': 'Grok Build on this PC', ...ACP_LOCAL_NAME };
+const SOURCE_NAME = { 'opencode-go': 'OpenCode Go', commandcode: 'Command Code', ...PLAN_API_NAME, ...DIRECT_NAME, ...MEDIA_SRC_NAME, 'opencode-local': 'OpenCode on this PC', 'ollama-local': 'Ollama on this PC', ...LOCAL_HTTP_NAME, 'claude-local': 'Claude Code on this PC', 'grok-local': 'Grok Build on this PC', ...ACP_LOCAL_NAME };
 // Where in ⚙ Settings each source is set up.
 const srcWhere = () => 'Providers';
 // Each source's own logo (public/icons/brand), in the text colour (Claude's in its orange), with its name on hover.
-const SOURCE_LOGO = { openrouter: 'openrouter', 'opencode-go': 'opencode', commandcode: 'commandcode', 'zai-coding': 'zai', 'kimi-coding': 'kimi', 'alibaba-coding': 'qwen', 'minimax-coding': 'minimax', 'opencode-local': 'opencode', 'ollama-local': 'ollama', 'lmstudio-local': 'lmstudio', 'foundry-local': 'foundry', 'llamacpp-local': 'llamacpp', 'claude-local': 'claude', 'grok-local': 'grok', 'codex-local': 'openai', 'copilot-local': 'copilot', 'cursor-local': 'cursor', 'droid-local': 'droid', 'kimi-local': 'kimi', 'qwen-local': 'qwen', 'openai-api': 'openai', 'anthropic-api': 'anthropic', 'gemini-api': 'gemini', 'moonshot-api': 'kimi', 'meta-api': 'meta', 'xai-api': 'grok', 'deepseek-api': 'deepseek', 'mistral-api': 'mistral', 'zai-api': 'zai', 'qwen-api': 'qwen', 'minimax-api': 'minimax', 'groq-api': 'groq', 'cerebras-api': 'cerebras', 'refuseless-api': 'refuseless', 'toapis-api': 'toapis', 'openuncensored-api': 'openuncensored' };
+const SOURCE_LOGO = { openrouter: 'openrouter', 'opencode-go': 'opencode', commandcode: 'commandcode', 'zai-coding': 'zai', 'kimi-coding': 'kimi', 'alibaba-coding': 'qwen', 'minimax-coding': 'minimax', 'opencode-local': 'opencode', 'ollama-local': 'ollama', 'lmstudio-local': 'lmstudio', 'foundry-local': 'foundry', 'llamacpp-local': 'llamacpp', 'claude-local': 'claude', 'grok-local': 'grok', 'codex-local': 'openai', 'copilot-local': 'copilot', 'cursor-local': 'cursor', 'droid-local': 'droid', 'kimi-local': 'kimi', 'qwen-local': 'qwen', 'openai-api': 'openai', 'anthropic-api': 'anthropic', 'gemini-api': 'gemini', 'moonshot-api': 'kimi', 'meta-api': 'meta', 'xai-api': 'grok', 'deepseek-api': 'deepseek', 'mistral-api': 'mistral', 'zai-api': 'zai', 'qwen-api': 'qwen', 'minimax-api': 'minimax', 'groq-api': 'groq', 'cerebras-api': 'cerebras', 'refuseless-api': 'refuseless', 'toapis-api': 'toapis', 'openuncensored-api': 'openuncensored', 'elevenlabs-api': 'elevenlabs' };
 const srcLogo = (k, title = k === 'openrouter' ? 'OpenRouter' : SOURCE_NAME[k] || k) => SOURCE_LOGO[k] ? `<span class="src-logo src-logo-${SOURCE_LOGO[k]}" style="--ico:url('icons/brand/${SOURCE_LOGO[k]}.svg')" role="img" aria-label="${esc(title)}" title="${esc(title)}"></span>` : DIRECT_NAME[k] ? `<span class="src-tag" title="${esc(title)}">${esc(SOURCE_SHORT[k])}</span>` : esc(title);
-const SOURCE_SHORT = { 'opencode-go': 'Go', commandcode: 'Command Code', 'zai-coding': 'Z.AI Plan', 'kimi-coding': 'Kimi Plan', 'alibaba-coding': 'Alibaba Plan', 'minimax-coding': 'MiniMax Plan', 'openai-api': 'OpenAI', 'anthropic-api': 'Anthropic', 'gemini-api': 'Gemini', 'moonshot-api': 'Kimi', 'meta-api': 'Meta', 'xai-api': 'xAI', 'deepseek-api': 'DeepSeek', 'mistral-api': 'Mistral', 'zai-api': 'Z.AI', 'qwen-api': 'Qwen', 'minimax-api': 'MiniMax', 'groq-api': 'Groq', 'cerebras-api': 'Cerebras', 'refuseless-api': 'Refuseless', 'toapis-api': 'ToAPIs', 'openuncensored-api': 'OpenUncensored', 'opencode-local': 'This PC', 'ollama-local': 'Ollama', 'lmstudio-local': 'LM Studio', 'foundry-local': 'Foundry Local', 'llamacpp-local': 'llama.cpp', 'claude-local': 'Claude Code', 'grok-local': 'Grok Build', 'codex-local': 'Codex', 'copilot-local': 'Copilot', 'cursor-local': 'Cursor', 'droid-local': 'Droid', 'kimi-local': 'Kimi Code', 'qwen-local': 'Qwen Code' };
+const SOURCE_SHORT = { 'opencode-go': 'Go', commandcode: 'Command Code', 'zai-coding': 'Z.AI Plan', 'kimi-coding': 'Kimi Plan', 'alibaba-coding': 'Alibaba Plan', 'minimax-coding': 'MiniMax Plan', 'openai-api': 'OpenAI', 'anthropic-api': 'Anthropic', 'gemini-api': 'Gemini', 'moonshot-api': 'Kimi', 'meta-api': 'Meta', 'xai-api': 'xAI', 'deepseek-api': 'DeepSeek', 'mistral-api': 'Mistral', 'zai-api': 'Z.AI', 'qwen-api': 'Qwen', 'minimax-api': 'MiniMax', 'groq-api': 'Groq', 'cerebras-api': 'Cerebras', 'refuseless-api': 'Refuseless', 'toapis-api': 'ToAPIs', 'openuncensored-api': 'OpenUncensored', 'elevenlabs-api': 'ElevenLabs', 'opencode-local': 'This PC', 'ollama-local': 'Ollama', 'lmstudio-local': 'LM Studio', 'foundry-local': 'Foundry Local', 'llamacpp-local': 'llama.cpp', 'claude-local': 'Claude Code', 'grok-local': 'Grok Build', 'codex-local': 'Codex', 'copilot-local': 'Copilot', 'cursor-local': 'Cursor', 'droid-local': 'Droid', 'kimi-local': 'Kimi Code', 'qwen-local': 'Qwen Code' };
 // The sources offered, as words: "OpenCode Go, Claude Code or Grok Build".
-const srcApps = () => { const t = Object.keys(SOURCE_NAME).map((k) => SOURCE_NAME[k].replace(/ on this PC$/, '')); return t.length > 1 ? `${t.slice(0, -1).join(', ')} or ${t.at(-1)}` : t[0] || ''; };
+const srcApps = () => { const t = Object.keys(SOURCE_NAME).filter((k) => !MEDIA_SRC_NAME[k]).map((k) => SOURCE_NAME[k].replace(/ on this PC$/, '')); return t.length > 1 ? `${t.slice(0, -1).join(', ')} or ${t.at(-1)}` : t[0] || ''; };
 const sourceOfId = (id) => { const s = String(id || ''), h = s.split('/')[0]; return SOURCE_NAME[h] && s.length > h.length + 1 ? h : null; };
 const PROVIDER_NAME = (p) => ({ 'x-ai': 'xAI', 'z-ai': 'Z.AI', openai: 'OpenAI', anthropic: 'Anthropic', google: 'Google', 'meta-llama': 'Meta', meta: 'Meta', moonshotai: 'Moonshot AI', mistralai: 'Mistral', deepseek: 'DeepSeek', qwen: 'Qwen', minimax: 'MiniMax', groq: 'Groq', cerebras: 'Cerebras', nvidia: 'NVIDIA', cohere: 'Cohere', inclusionai: 'inclusionAI', openrouter: 'OpenRouter', 'black-forest-labs': 'Black Forest Labs', elevenlabs: 'ElevenLabs', ...SOURCE_NAME }[p] || p.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()));
 const cleanName = (m) => String(m.name || m.id).replace(/\s*\(free\)\s*$/i, '').replace(/^[^:]+:\s*/, '');
@@ -2726,6 +2730,9 @@ function priceCell(m) {
   if (m.plan === 'plan') return `<span class="mp-plan">${esc(planName(m))} plan</span>${listPriceOf(m) ? `<span class="mp-plan-list" title="List price${m.refFrom ? ` (${esc(m.refFrom)} on OpenRouter)` : sanePrice(m.listPrice) ? '' : ' (the same model on OpenRouter)'}: counted toward the chat's budget, and what a call counts against your plan's limits. You don't pay it per call."><span class="mp-money">≈ ${usd(listPriceOf(m)[0])}</span><small>in</small><span class="mp-money">${usd(listPriceOf(m)[1])}</span><small>out /M</small></span>` : ''}`;
   if (m.priceFromApp) return '<small>billed per call</small>';
   if (m.priceUnknown) return '<small class="mp-unknown" title="The provider bills each call, but QuorX has no price for this model yet: its calls count as $0 here, marked unknown.">price unknown</small>';
+  // ElevenLabs on the user's plan: credits, counted at the list price.
+  if (m.kind === 'music' && m.perMinute) return `<span class="mp-plan">ElevenLabs plan</span><span class="mp-plan-list" title="Counted at the API list price toward chat budgets">≈ ${usd(m.perMinute)}/min</span>`;
+  if (m.kind === 'speech' && m.creditsPerChar) return `<span class="mp-plan">ElevenLabs plan</span><span class="mp-plan-list" title="Credits a character; counted at the API list price toward chat budgets">${m.creditsPerChar} cr/char</span>`;
   if (n === 0 || /:free$/.test(m.id)) return '<span class="mp-free">Free</span>';
   if (m.priceRef && m.kind === 'chat') return `<span class="mp-money">${usd(m.price[0])}</span><small>in</small><span class="mp-money">${usd(m.price[1])}</span><small>out /M</small><small class="mp-ref" title="${esc(SOURCE_NAME[m.source] || m.source)} names no price for it: counted at ${esc(m.priceRef)}'s OpenRouter price">≈ OR</small>`;
   if (m.kind === 'chat' || m.kind === 'listen') return `<span class="mp-money">${usd(m.price[0])}</span><small>in</small><span class="mp-money">${usd(m.price[1])}</span><small>out /M</small>`;
@@ -13342,6 +13349,7 @@ const SRC_GUIDE = {
   'cerebras-api': { what: 'Runs open-weight models on Cerebras’s fast wafer-scale inference cloud with your key, billed per call at Cerebras’s prices.' },
   'refuseless-api': { what: 'Runs open-weight models with their refusals removed (GLM and others) on Refuseless’s API with your key, paid from your Refuseless credits. Its API publishes no prices, so its models show “price unknown” and count as $0 here; the balance below is what is left.' },
   'toapis-api': { what: 'Runs chats, helpers and deciders on ToAPIs with your key: Claude, GPT, Gemini, Grok, GLM, Kimi, Qwen, DeepSeek and MiniMax models on one key, billed by ToAPIs per call at the prices on its public price list (a model missing there is counted at the same model’s price on OpenRouter). Models ending in -official are the makers’ own APIs at about list price; the others are much cheaper channels ToAPIs doesn’t explain. With it switched on, its picture, video and Suno music models join the paid tools’ model lists (🖼 pictures, 🎬 video, 🎵 music) too. For mainland China, set the address to https://toapis.cn/v1.' },
+  'elevenlabs-api': { what: 'Uses your ElevenLabs plan with your API key: its voices (with the ones you cloned or designed in your library) for 🗣 voice-overs, 🔊 read aloud and the assistant’s voice, Eleven Music in 🎵 music, and a sound_effect tool for footsteps, whooshes and ambience whenever 🎵 music is on in a chat. Calls are paid from your plan’s monthly credits, not from OpenRouter; QuorX counts each at ElevenLabs’ API list price toward chat budgets. Pick its voice models under 🗣 Voice and its music models under 🎵 Music. The key needs access to text to speech, sound effects, music, voices and user read.' },
   'openuncensored-api': { what: 'Runs chats, helpers and deciders on OpenUncensored with your key: open-weight models (DeepSeek, GLM, Qwen, Kimi and others) with their refusals removed, paid from your prepaid OpenUncensored credits at the per-token prices its model list publishes. With it switched on, its uncensored picture models join 🖼 pictures and its image-to-video models join 🎬 video (each animates a start picture). The balance below is what is left.' },
   commandcode: { what: 'Runs a chat on your Command Code plan over its Provider API: GPT, DeepSeek, Kimi, GLM, Qwen and the other open models, and Claude. Every plan but Go has API access; prices shown are what a call takes from your credits.' },
   'zai-coding': { what: 'Runs a chat on your Z.AI GLM Coding Plan (Lite, Pro or Max) over Z.AI’s dedicated coding endpoint: GLM-5.3, GLM-5.3-Flash and GLM-5-Turbo within your 5-hour and weekly credit windows. Set Address for Zhipu BigModel (China).' },
@@ -13377,9 +13385,9 @@ function srcInfoHTML(x, g) {
 // ---------- ⚙ Providers: OpenRouter, the subscriptions, the makers' own APIs and the apps on this PC, on one page ----------
 // Tabs with counts and a search over a compact list, one row per provider; picking one opens its detail (its key or
 // app, options, plan, usage and links) beside the list on a wide page, or in place of it on a narrow one (Back returns).
-const PV_TABS = [['all', 'All'], ['openrouter', 'OpenRouter'], ['plan', 'Subscriptions'], ['direct', 'Makers’ APIs'], ['local', 'On this PC']];
-const PV_NOTE = { openrouter: 'One key, many makers', plan: 'A key with plan limits', direct: 'Pay the maker per call', local: 'Your sign-ins there, no key here' };
-const pvKind = (x) => (x.id === 'openrouter' ? 'openrouter' : x.local ? 'local' : x.direct ? 'direct' : 'plan');
+const PV_TABS = [['all', 'All'], ['openrouter', 'OpenRouter'], ['plan', 'Subscriptions'], ['direct', 'Makers’ APIs'], ['media', 'Voice & sound'], ['local', 'On this PC']];
+const PV_NOTE = { openrouter: 'One key, many makers', plan: 'A key with plan limits', direct: 'Pay the maker per call', media: 'Voices, music and sound effects, no chat models', local: 'Your sign-ins there, no key here' };
+const pvKind = (x) => (x.id === 'openrouter' ? 'openrouter' : x.local ? 'local' : x.media ? 'media' : x.direct ? 'direct' : 'plan');
 const pvState = () => (ST.pv ??= { tab: 'all', q: '', sel: null });
 // OpenRouter as a row like the others: on when a key is in.
 function pvOpenRouter() {
@@ -13433,7 +13441,7 @@ function drawProviders(say = null) {
   const shown = all.filter((x) => inTab(x) && hit(x));
   // (Kept while the sources are still loading: the model picker's ⚙ opens a source's page before they arrive.)
   if (P.sel && ST.sources && !all.some((x) => x.id === P.sel)) P.sel = null;
-  const groups = P.tab === 'all' ? ['openrouter', 'plan', 'direct', 'local'] : [P.tab];
+  const groups = P.tab === 'all' ? ['openrouter', 'plan', 'direct', 'media', 'local'] : [P.tab];
   const list = groups.map((g) => { const rows = shown.filter((x) => pvKind(x) === g); return rows.length ? `${P.tab === 'all' ? `<div class="pv-gh"><b>${esc(PV_TABS.find(([k]) => k === g)[1])}</b><small>${esc(PV_NOTE[g])}</small></div>` : ''}${rows.map((x) => pvRow(x, x.id === P.sel)).join('')}` : ''; }).join('');
   const sel = all.find((x) => x.id === P.sel);
   const keep = $('.pv-search input', box) === document.activeElement;
@@ -13518,7 +13526,7 @@ function paintSrcAcc(el) {
   const until = (t) => { const s = Math.max(0, Math.round((t - Date.now()) / 1000)); return s < 3600 ? `${Math.max(1, Math.round(s / 60))}m` : s < 86400 ? `${Math.floor(s / 3600)}h ${Math.round((s % 3600) / 60)}m` : `${Math.round(s / 86400)}d`; };
   plan.innerHTML = `${a.plan ? stTag('info', `${a.plan} plan`) : ''}${a.periodEnd ? ` <small>${a.cancels ? 'ends' : 'renews'} ${esc(day(a.periodEnd))}</small>` : ''}`;
   const pct = (p) => (p > 0 && p < 1 ? '<1%' : `${Math.round(p)}%`);
-  const w = (x) => `<div class="kx-metric src-win${x.over ? ' over' : ''}"><span>${esc(x.label)}</span><b>${pct(x.percent)}</b><small>${x.cap ? `${m(x.used)} of ${m(x.cap)}` : 'used'}${x.resetAt ? ` · resets in ${until(x.resetAt)}` : ''}</small></div>`;
+  const w = (x) => `<div class="kx-metric src-win${x.over ? ' over' : ''}"><span>${esc(x.label)}</span><b>${pct(x.percent)}</b><small>${x.cap ? (x.unit ? (srcAccShown() ? `${Math.round(x.used).toLocaleString()} of ${Math.round(x.cap).toLocaleString()} ${esc(x.unit)}` : `••••• ${esc(x.unit)}`) : `${m(x.used)} of ${m(x.cap)}`) : 'used'}${x.resetAt ? ` · resets in ${until(x.resetAt)}` : ''}</small></div>`;
   const c = a.credits;
   // A key's balance (Refuseless) names its own parts; a plan's credits are month, bought and free.
   const parts = Array.isArray(c?.detail) ? (srcAccShown() ? c.detail.map(([l, v]) => `${esc(l)} ${money(v, 2)}`).join(' · ') : c.detail.map(([l]) => esc(l)).join(', ')) : null;
@@ -13547,14 +13555,14 @@ function drawSourceCards(box, r, list, say) {
         ${stStatus(st.cls, st.word)}
         ${x.models ? `<span class="src-count">${x.models} models</span>` : ''}
         <span class="kx-spacer"></span>
-        <label class="sx-check src-on" title="${srcReady(x) ? `Show ${esc(x.name)}’s models in the model pickers` : x.needsKey ? 'Add the key first' : `Install ${esc(x.appName || x.app)} first`}"><input type="checkbox" data-src-on ${x.on && srcReady(x) ? 'checked' : ''} ${!srcReady(x) ? 'disabled' : ''} aria-label="Use ${esc(x.name)}"><span class="sx-word"></span></label>
+        <label class="sx-check src-on" title="${srcReady(x) ? `Show ${esc(x.name)}’s ${x.media ? 'voices, music and sound effects in the media tools' : 'models in the model pickers'}` : x.needsKey ? 'Add the key first' : `Install ${esc(x.appName || x.app)} first`}"><input type="checkbox" data-src-on ${x.on && srcReady(x) ? 'checked' : ''} ${!srcReady(x) ? 'disabled' : ''} aria-label="Use ${esc(x.name)}"><span class="sx-word"></span></label>
       </header>
       <p class="st-row-help src-what">${esc(g.what || '')}</p>
       ${srcInfoHTML(x, g)}
       ${x.direct || x.hasBase ? srcOptsHTML(x) : ''}
-      ${srcLimitHTML(x)}
+      ${x.media ? '' : srcLimitHTML(x)}
       ${x.account && x.key ? `<div class="src-acc" data-src-acc data-what="${x.billing === 'paid' ? 'balance' : 'plan'}"><header class="src-acc-head"><b>${x.billing === 'paid' ? 'Your balance' : 'Your plan'}</b><span class="src-acc-plan"></span><span class="kx-spacer"></span><button type="button" class="kx-icon" data-src-act="acc-reveal" title="${srcAccShown() ? 'Hide amounts' : 'Show amounts'}">${srcAccShown() ? '🙈' : '👁'}</button><button type="button" class="kx-icon" data-src-act="acc-refresh" title="Check again">↻</button></header><div class="kx-acc-grid src-acc-grid"><div class="kx-wait">Loading…</div></div></div>` : ''}
-      <div class="src-test"><button type="button" class="kx-btn sm" data-src-act="test" ${srcReady(x) ? '' : 'disabled'}>Test the connection</button><button type="button" class="kx-btn sm" data-src-act="pick" ${x.on && srcReady(x) ? '' : 'disabled'}>Choose a model for new chats</button>${last}</div>
+      <div class="src-test"><button type="button" class="kx-btn sm" data-src-act="test" ${srcReady(x) ? '' : 'disabled'}>Test the connection</button>${x.media ? '' : `<button type="button" class="kx-btn sm" data-src-act="pick" ${x.on && srcReady(x) ? '' : 'disabled'}>Choose a model for new chats</button>`}${last}</div>
       <p class="kx-note src-test-msg" hidden></p><p class="kx-note src-msg" hidden></p>
       ${x.catalogueError ? `<p class="kx-wait warn">⚠ Its model list didn’t load (${esc(x.catalogueError)})${x.models ? '; the last good list is used' : ''}.</p>` : ''}
     </section>`;
@@ -13618,13 +13626,14 @@ function drawSourceCards(box, r, list, say) {
         redraw(null, { id, where: 'src-msg', bad: !t.ok, text: t.ok ? `✓ Key saved and checked: ${t.models} ${x.name} models are in the model pickers${t.priced != null && t.priced < t.models ? ` (${t.priced} with a known price)` : ''}.` : `⚠ Key saved, but ${x.name} refused it or couldn’t be reached: ${t.error}` });
         return;
       }
-      redraw(res.sources, { id, where: 'src-msg', text: act === 'key' ? `✓ Key saved: ${x.name}’s models are in the model pickers. Test the connection to check it.` : 'Key removed.' });
+      redraw(res.sources, { id, where: 'src-msg', text: act === 'key' ? `✓ Key saved: ${x.name}’s ${x.media ? 'voices, music and sound effects are in the media tools' : 'models are in the model pickers'}. Test the connection to check it.` : 'Key removed.' });
       return;
     }
     if (act === 'test') {
       btn.disabled = true; say(tmsg, `Asking ${x.name}…`);
       const t = await postJ(`/api/sources/${id}/test`, {}).catch((er) => ({ ok: false, error: er.message }));
       btn.disabled = false;
+      if (t.ok && t.media) { say(tmsg, `✓ ${x.name} answered: the key works${t.plan ? ` (${t.plan} plan)` : ''}${t.voices != null ? `, ${t.voices} voices in your library` : ''}.`, false); const fresh = await fetch('/api/sources').then((y) => y.json()).catch(() => null); if (fresh?.sources) { ST.sources = fresh.sources; stRefresh(); } return; }
       say(tmsg, t.ok ? `✓ ${x.appName || x.name} answered: ${x.direct ? `the key works, ${t.models} models${t.priced != null && t.priced < t.models ? ` (${t.priced} with a known price)` : ''}` : `${t.models} models`}${!t.providers.length ? '' : t.providers.length === 1 ? ` on ${t.providers[0]}` : ` from ${t.providers.length} providers (${t.providers.join(', ')})`}.` : `⚠ ${t.error}`, !t.ok);
       const fresh = await fetch('/api/sources').then((y) => y.json()).catch(() => null);
       if (fresh?.sources) { ST.sources = fresh.sources; stRefresh(); }

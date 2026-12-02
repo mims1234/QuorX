@@ -2,8 +2,9 @@
 // ---------- 🔊 read aloud with an AI voice ----------
 // Under a reply, 🔊 reads it with the PC's own voices (free, in the page) or, when you pick "AI voice", with the chat's
 // 🗣 Voice model. The page sends a piece of the reply at a time (a few sentences) so the sentence highlight can follow;
-// each piece is one text-to-speech call on OpenRouter, priced from the model's catalogue entry (per character).
-import { speechModels, synthesize } from './openrouter.js';
+// each piece is one text-to-speech call on OpenRouter (or ElevenLabs on the user's plan), priced from the model's
+// catalogue entry (per character).
+import { speechModels, synthesize } from './mediacat.js';
 import { pickVoice } from './mediaopts.js';
 
 export const READ_ALOUD_MAX = 2000; // characters per call; the page sends shorter pieces
@@ -22,7 +23,7 @@ export async function readAloudPiece({ text, model, voice }, signal, deps = { sp
   const id = String(model || '').trim();
   if (!id) return { error: 'no Voice model is chosen: pick one in the chat\'s Quorium (🗣 Voice) or ⚙ Settings → Tools & media' };
   const spec = (await deps.speechModels().catch(() => [])).find((m) => m.id === id);
-  if (!spec) return { error: `${id} is not a voice model on OpenRouter` };
+  if (!spec) return { error: `${id} is not a voice model on OpenRouter${/^elevenlabs-api\//.test(id) ? ' or ElevenLabs (is ElevenLabs switched on in ⚙ Settings → Providers?)' : ''}` };
   const { voice: v } = pickVoice(spec, null, voice ? String(voice) : undefined);
   const r = await deps.synthesize({ model: id, input: words, voice: v }, signal);
   return { url: r.url, model: id, voice: v || null, cost: readAloudCost(spec, words), chars: words.length, ms: r.ms };
